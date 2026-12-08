@@ -148,6 +148,11 @@ function activeClient(): PmAmmClient | null {
 }
 
 async function refreshWalletBalances(): Promise<void> {
+  if (state.cluster === "mainnet" && !state.connectedWallet) {
+    state.balances = { sol: 0, usdc: 0 };
+    renderWalletStatus();
+    return;
+  }
   state.balances = await getClusterBalances(activeConnection(), activeOwner(), state.cluster).catch(() => state.balances);
   renderWalletStatus();
 }
@@ -683,7 +688,16 @@ async function loadMarkets(): Promise<void> {
         ...seeded.filter((s) => s.cluster === "mainnet").map((s) => new PublicKey(s.pda)),
         ...state.customPdas.map((s) => new PublicKey(s)),
       ];
-      loaded = await fetchMarketsBatched(client, mainPdas, 10);
+      try {
+        loaded = await fetchMarketsBatched(client, mainPdas, 10);
+      } catch {
+        const fbConn = new Connection(SOLANA_CLUSTERS.mainnet.fallbackRpc, {
+          commitment: "confirmed",
+          disableRetryOnRateLimit: true,
+        });
+        const fbClient = PmAmmClient.readOnly(fbConn, cfg.programId, cfg.usdcMint);
+        loaded = await fetchMarketsBatched(fbClient, mainPdas, 10);
+      }
     }
   } catch (e) {
     addTxLog({ label: "Market RPC fetch warning", error: e instanceof Error ? e.message : String(e), cluster: state.cluster });

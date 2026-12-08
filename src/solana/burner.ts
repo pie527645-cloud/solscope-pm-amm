@@ -25,6 +25,7 @@ export const SOLANA_CLUSTERS = {
   },
   mainnet: {
     rpc: "https://solana-rpc.publicnode.com",
+    fallbackRpc: "https://solana.leorpc.com",
     programId: new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"),
     usdcMint: new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
   },
@@ -75,9 +76,14 @@ export async function getClusterBalances(
   const ata = getAssociatedTokenAddressSync(SOLANA_CLUSTERS[cluster].usdcMint, owner);
   const [lamports, usdc] = await Promise.all([
     connection.getBalance(owner).catch(() => 0),
+    // Use getAccountInfo instead of getTokenAccountBalance because public Mainnet RPCs often reject indexed token queries with 403.
     connection
-      .getTokenAccountBalance(ata)
-      .then((b) => Number(b.value.uiAmount ?? 0))
+      .getAccountInfo(ata)
+      .then((info) => {
+        if (!info || info.data.length < 72) return 0;
+        const view = new DataView(info.data.buffer, info.data.byteOffset, info.data.byteLength);
+        return Number(view.getBigUint64(64, true)) / 1e6;
+      })
       .catch(() => 0),
   ]);
   return { sol: lamports / LAMPORTS_PER_SOL, usdc };
