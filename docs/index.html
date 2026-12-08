@@ -48,28 +48,6 @@
         </div>
         <div id="coherence-strip" class="coherence-strip"></div>
         <div id="market-table-wrap" class="table-wrap"></div>
-
-        <div class="subpanel">
-          <div class="panel-header">
-            <div>
-              <h3>Why Paradigm pm-AMM Beats CPMM &amp; LMSR (Uniform LVR Lab)</h3>
-              <p class="muted">Compare daily arbitrage bleed and pool value curves across outcomes &amp; expiry decay</p>
-            </div>
-            <div class="slider-row">
-              <label>Pool ($): <strong id="lbl-lvr-pool">1000</strong>
-                <input id="rng-lvr-pool" type="range" min="100" max="5000" step="100" value="1000" />
-              </label>
-              <label>Hours Left: <strong id="lbl-lvr-hours">48</strong>h
-                <input id="rng-lvr-hours" type="range" min="4" max="336" step="4" value="48" />
-              </label>
-              <label>Elapsed Decay: <strong id="lbl-lvr-elapsed">50</strong>%
-                <input id="rng-lvr-elapsed" type="range" min="10" max="85" step="5" value="50" />
-              </label>
-            </div>
-          </div>
-          <div id="lvr-chart-wrap" class="chart-grid"></div>
-          <div id="lp-stress-wrap" class="stress-wrap"></div>
-        </div>
       </section>
 
       <aside class="right-col">
@@ -127,6 +105,28 @@
         </section>
       </aside>
     </main>
+
+    <section class="panel full-lvr-panel">
+      <div class="panel-header">
+        <div>
+          <h3>Why Paradigm pm-AMM Beats CPMM &amp; LMSR (Uniform LVR Lab)</h3>
+          <p class="muted">Compare daily arbitrage bleed and pool value curves across outcomes &amp; expiry decay</p>
+        </div>
+        <div class="slider-row">
+          <label>Pool ($): <strong id="lbl-lvr-pool">1000</strong>
+            <input id="rng-lvr-pool" type="range" min="100" max="5000" step="100" value="1000" />
+          </label>
+          <label>Hours Left: <strong id="lbl-lvr-hours">48</strong>h
+            <input id="rng-lvr-hours" type="range" min="4" max="336" step="4" value="48" />
+          </label>
+          <label>Elapsed Decay: <strong id="lbl-lvr-elapsed">50</strong>%
+            <input id="rng-lvr-elapsed" type="range" min="10" max="85" step="5" value="50" />
+          </label>
+        </div>
+      </div>
+      <div id="lvr-chart-wrap" class="chart-grid"></div>
+      <div id="lp-stress-wrap" class="stress-wrap"></div>
+    </section>
   </div>
   <script type="module" src="./assets/app.js"></script>
 </body>

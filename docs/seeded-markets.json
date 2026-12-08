@@ -143,17 +143,17 @@
     "priceYes": 0.38
   },
   {
-    "marketId": 96735481121685,
-    "pda": "533BRtGqcm3oCBXrFWvBp3eUfFsYhUJeFtat4Gn3RgN8",
-    "name": "ETH > $1,460 on Dec 8 14:00 UTC · 24h",
+    "marketId": 116820068068094,
+    "pda": "7AdFzEqPCuGn8BzqEX4aCwLzbsoY11wgte9y7Tjre8vd",
+    "name": "SOL > $67 on Dec 14 20:00 UTC",
     "cluster": "devnet",
     "source": "onchain-devnet-curated",
-    "asset": "ETH",
+    "asset": "SOL",
     "comparator": "above",
-    "strike": 1460,
-    "endTs": 1796738400,
-    "poolValueUsdc": 578.0997,
-    "priceYes": 0.281781
+    "strike": 67,
+    "endTs": 1797278399,
+    "poolValueUsdc": 996.7588,
+    "priceYes": 0.134339
   },
   {
     "marketId": 139944232995104,
@@ -208,30 +208,30 @@
     "priceYes": 0.384742
   },
   {
-    "marketId": 142142470787685,
-    "pda": "CviDX8Z59xcy9zJqqbatYT4SVfArFjaLkG5HxCK8yxW3",
-    "name": "sol above 62",
+    "marketId": 30458696622666,
+    "pda": "Ejbwsd2pJ1xCJg9QdgKxWuyjbTTUmEV2BEisZMLwpocK",
+    "name": "SOL above $200 on Dec 31?",
     "cluster": "devnet",
     "source": "onchain-devnet-curated",
     "asset": "SOL",
     "comparator": "above",
-    "strike": 62,
-    "endTs": 1796759112,
-    "poolValueUsdc": 326.2779,
-    "priceYes": 0.5
+    "strike": 200,
+    "endTs": 1798859484,
+    "poolValueUsdc": 921.6578,
+    "priceYes": 0.587706
   },
   {
-    "marketId": 280378705394267,
-    "pda": "BnahFPTLYsMGmLTm1YrByQDAddawdXjpq44hkpisjUVZ",
-    "name": "Sol above $100 on Dec 10",
+    "marketId": 66785686840106,
+    "pda": "6Fhyytf2iwvwFKwvHGJKJNRJDvmTeSU55mjQEG4MpCpS",
+    "name": "ETH > $1,550 on Dec 10 20:00 UTC",
     "cluster": "devnet",
     "source": "onchain-devnet-curated",
-    "asset": "SOL",
+    "asset": "ETH",
     "comparator": "above",
-    "strike": 100,
-    "endTs": 1796758286,
-    "poolValueUsdc": 323.9936,
-    "priceYes": 0.5
+    "strike": 1550,
+    "endTs": 1796932799,
+    "poolValueUsdc": 878.4388,
+    "priceYes": 0.125217
   },
   {
     "marketId": 225180851716993,
@@ -260,17 +260,17 @@
     "priceYes": 0.264827
   },
   {
-    "marketId": 103044735301502,
-    "pda": "3eJt1ohzUDdBeqqTrSGue9hoy8eDuGDHQKd3A64Qzq6r",
-    "name": "ETH > $1,435 on Dec 8 14:00 UTC · 12h",
+    "marketId": 264278613050101,
+    "pda": "8F2HkUvxz9QVxKTvmFoRAok4hid1g5CEo2GCkTHo5TVj",
+    "name": "BTC > $56,000 on Dec 14 20:00 UTC",
     "cluster": "devnet",
     "source": "onchain-devnet-curated",
-    "asset": "ETH",
+    "asset": "BTC",
     "comparator": "above",
-    "strike": 1435,
-    "endTs": 1796738400,
-    "poolValueUsdc": 270.2075,
-    "priceYes": 0.482853
+    "strike": 56000,
+    "endTs": 1797278399,
+    "poolValueUsdc": 767.2899,
+    "priceYes": 0.071263
   },
   {
     "marketId": 10114855008854,
@@ -299,17 +299,17 @@
     "priceYes": 0.173386
   },
   {
-    "marketId": 1796664035527,
-    "pda": "EJ5C7uErcfteRho2ziN52HspRJQk6HEURHASg4JFfsn8",
-    "name": "will SOL be above $60.00 by tuesday 8pm UTC?",
+    "marketId": 164857913102730,
+    "pda": "DsKzr3G9uXVAcjasjMkBFCq61hxiQWRkogctA3mgYCF2",
+    "name": "SOL > $67 on Dec 11 20:00 UTC",
     "cluster": "devnet",
     "source": "onchain-devnet-curated",
     "asset": "SOL",
     "comparator": "above",
-    "strike": 60,
-    "endTs": 1796760000,
-    "poolValueUsdc": 151.8493,
-    "priceYes": 0.523
+    "strike": 67,
+    "endTs": 1797019199,
+    "poolValueUsdc": 640.6523,
+    "priceYes": 0.077655
   },
   {
     "marketId": 9505647790628,
@@ -338,16 +338,16 @@
     "priceYes": 0.888679
   },
   {
-    "marketId": 170187559449199,
-    "pda": "4C5hHCGEMaYAy1DLz28KKjZaHRj5AjooZXKYBLeLAWyv",
-    "name": "Will SOL close above $60 on 9 Dec?",
+    "marketId": 218774474683053,
+    "pda": "78aCX5f72AWvKroGjxpZvx8csiKNmdERYeeu4BJzUCZm",
+    "name": "SOL above $70 on Dec 8",
     "cluster": "devnet",
     "source": "onchain-devnet-curated",
     "asset": "SOL",
     "comparator": "above",
-    "strike": 60,
-    "endTs": 1796760000,
-    "poolValueUsdc": 46.3633,
+    "strike": 70,
+    "endTs": 1797276168,
+    "poolValueUsdc": 400.6646,
     "priceYes": 0.5
   },
   {
@@ -364,30 +364,30 @@
     "priceYes": 0.38
   },
   {
-    "marketId": 195526301931307,
-    "pda": "FKqQ6mR1NAyb1Maa3fbMmxhmo6vxiGwjw1tHAPfJwt72",
-    "name": "SOL > $200 in 24h",
+    "marketId": 34092098611947,
+    "pda": "HCu6VhFdSGzgueUq5UrVF2Lru4tvwAqJB3eQXr76tcnM",
+    "name": "will ETH be above $3500 by fri 4pm UTC?",
     "cluster": "devnet",
     "source": "onchain-devnet-curated",
-    "asset": "SOL",
+    "asset": "ETH",
     "comparator": "above",
-    "strike": 200,
-    "endTs": 1796761167,
-    "poolValueUsdc": 4.2678,
-    "priceYes": 0.5
+    "strike": 3500,
+    "endTs": 1797171716,
+    "poolValueUsdc": 388.3343,
+    "priceYes": 0.467575
   },
   {
-    "marketId": 22268667525253,
-    "pda": "GPq8Zt4z97yvBgDkVs7jhXQoBKgS3PChKqtaUdnkz152",
-    "name": "SOL > $200 in 24h",
+    "marketId": 270858842053109,
+    "pda": "E5A9ZUi5bMVLQnvj8atcsBd9hDtbKZdAhnwuQKeNXv9r",
+    "name": "ETH closes above $5k by Jan 31",
     "cluster": "devnet",
     "source": "onchain-devnet-curated",
-    "asset": "SOL",
+    "asset": "ETH",
     "comparator": "above",
-    "strike": 200,
-    "endTs": 1796761140,
-    "poolValueUsdc": 4.2669,
-    "priceYes": 0.5
+    "strike": 5000,
+    "endTs": 1799583725,
+    "poolValueUsdc": 373.3878,
+    "priceYes": 0.27
   },
   {
     "marketId": 182310047384883,

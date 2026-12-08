@@ -1,6 +1,7 @@
 /**
- * Perpetual futures fair-value engine: computes 7-day realized volatility,
- * annualized funding rate, implied digital probability Phi(d2), and multi-outcome group coherence.
+ * Perpetual futures fair-value engine: computes 7d/30d Close+Garman-Klass realized volatility,
+ * horizon-weighted annualized volatility, Student-t8 (nu=8) implied digital probability
+ * (zero funding drift), Jupiter Perps hedge costs, and multi-outcome group coherence.
  */
 
 import { solveImpliedVolatility, studentT8DigitalCall } from "./normalMath.ts";

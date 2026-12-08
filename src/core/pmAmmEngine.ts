@@ -6,8 +6,7 @@
 
 import { capitalPhi, i80f48ToNumber, phi, phiInv, studentT8DigitalCall } from "./normalMath.ts";
 
-export const SWAP_FEE_BPS = 200; // 2% fee on USDC leg; YES<->NO is free
-export const Z_CLAMP = 5.9; // Program sell-side z clamp
+export const SWAP_FEE_BPS = 200; // 2% fee on USDC leg; YES<->NO is free (sell quotes guard |z| >= 10)
 
 export type SwapDirection =
   | "usdcToYes"
@@ -582,7 +581,11 @@ export function computeLpBreakevenMetrics(params: {
   const remDays = Math.max(remHours / 24, 1 / 24);
   const theoDailyLvrPct = (1 / (2 * remDays)) * 100;
   const clampedH = Math.min(168, Math.max(24, remHours));
-  const empNetRatio = 0.716 + ((clampedH - 24) / (168 - 24)) * (0.777 - 0.716);
+  // Piecewise calibration anchors from 1h SOL/BTC/ETH backtest: 24h=0.7160 (17.90x), 72h=0.7456 (6.21x), 168h=0.7770 (2.78x).
+  const empNetRatio =
+    clampedH <= 72
+      ? 0.716 + ((clampedH - 24) / (72 - 24)) * (0.7456 - 0.716)
+      : 0.7456 + ((clampedH - 72) / (168 - 72)) * (0.777 - 0.7456);
   const empNetBleedPctPerDay = feeRate >= 0.015 ? theoDailyLvrPct * empNetRatio : theoDailyLvrPct * 0.95;
 
   const theoDailyLvrUsdc = (poolUsdc * theoDailyLvrPct) / 100;

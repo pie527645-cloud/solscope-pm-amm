@@ -400,6 +400,9 @@ test("LP empirical LVR breakeven and 4h pin-freeze Perp hedge policy", () => {
   assert.ok(Math.abs(bk168.reqTurnoverTheo - 3.5714) < 0.05);
   assert.ok(bk168.reqTurnoverEmp > 2.5 && bk168.reqTurnoverEmp < 3.1 && bk168.isNetProfitable);
 
+  const bk72 = computeLpBreakevenMetrics({ poolValueUsdc: 10_000, remainingHours: 72, dailyVolumeUsdc: 50_000 });
+  assert.ok(Math.abs(bk72.reqTurnoverEmp - 6.2133) < 0.05, `expected ~6.21x at 72h got ${bk72.reqTurnoverEmp}`);
+
   const bk24 = computeLpBreakevenMetrics({ poolValueUsdc: 10_000, remainingHours: 24, dailyVolumeUsdc: 50_000 });
   assert.ok(bk24.reqTurnoverEmp > 17 && !bk24.isNetProfitable);
 
