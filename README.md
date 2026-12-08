@@ -2,7 +2,7 @@
 
 **One-tap Solana Perps × Paradigm `pm-AMM` prediction terminal, delta-hedge calculator, and Uniform LVR analytics studio (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`).**
 
-> Live Demo: https://pie527645-cloud.github.io/solscope-pm-amm/ · Built for the Solana Foundation *Perps & Prediction Markets* Hackathon & PREDICT `pm-AMM` Track
+> **Live App:** https://pie527645-cloud.github.io/solscope-pm-amm/ · **Pitch Video (720p MP4):** [solscope_pitch_tour.mp4](https://github.com/pie527645-cloud/solscope-pm-amm/releases/download/v2.0-demo/solscope_pitch_tour.mp4) · **Technical Video (720p MP4):** [solscope_tech_tour.mp4](https://github.com/pie527645-cloud/solscope-pm-amm/releases/download/v2.0-demo/solscope_tech_tour.mp4) · Built for the Solana Foundation *Perps & Prediction Markets* Hackathon & PREDICT *pm-AMM* Track
 
 ---
 
@@ -22,6 +22,7 @@
 | Claim / Capability | Verified Evidence & Solana Identifiers |
 | --- | --- |
 | **Target Program (`pm-AMM`)** | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` (shared program ID across Devnet & Mainnet) |
+| **Walkthrough Videos (`v2.0-demo`)** | [Pitch Tour MP4 (`33.7s`, 720p H.264)](https://github.com/pie527645-cloud/solscope-pm-amm/releases/download/v2.0-demo/solscope_pitch_tour.mp4) · [Technical Walkthrough MP4 (`34.7s`, 720p H.264)](https://github.com/pie527645-cloud/solscope-pm-amm/releases/download/v2.0-demo/solscope_tech_tour.mp4) · [Release `v2.0-demo`](https://github.com/pie527645-cloud/solscope-pm-amm/releases/tag/v2.0-demo) |
 | **Devnet mUSDC Mint & Faucet Receipts** | Mint [`3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`](https://solscan.io/token/3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ?cluster=devnet) · Verified faucet txs [`2e5TQdZj...sxTdf`](https://solscan.io/tx/2e5TQdZjLi3QYDqv4kQjLvJ6MHmFM2KMXAp6YNB5XFnGy1LVE1NxqdtcecFyZwqEByLUXgdA4gvbtp5sBNEsxTdf?cluster=devnet) & [`2TZdFkrf...Ko25ue`](https://solscan.io/tx/2TZdFkrfhL3avNJpqa5srSGNb2ptpuHtBrXsvK5zLZo17jpcvbm953dUqQb2gb2rc786md15N5YeWmjxUcKo25ue?cluster=devnet) (`1,000` mUSDC minted each) |
 | **On-Chain Swap Compute Budget** | Measured live Devnet `Swap` tx `5wjL8k...dLj7C` consuming `579,762` CU (`566,438` in `Swap` alone); enforced `CU.HEAVY` (`1,400,000` CU) via `@pm-amm/sdk` `client.send.*` |
 | **Solana-Native Perps, Spot & OHLC Telemetry** | Browser CORS (`200 OK`) reads from Phoenix Perps (`perp-api.phoenix.trade/v1/markets/stats/latest`), Jupiter Perps (`perps-api.jup.ag/v1/pool-info` + `/market-stats`), Jupiter Price v3 (`api.jup.ag/price/v3`), and Kraken Public OHLC (`api.kraken.com/0/public/OHLC`, 720h `SOLUSD`/`XXBTZUSD`/`XETHZUSD`), with Pacifica & CoinGecko fallbacks |
@@ -74,7 +75,7 @@ npm run cli -- telemetry
 npm run cli -- backtest --asset SOL --strike 62 --pool 1000 --hours 48 --elapsed 0.5
 ```
 
-See [`docs/seeded-markets.json`](docs/seeded-markets.json) for all `25` active Mainnet pools and top `30` active Devnet crypto-strike pools (`55` total, `0` empty/expired pools, `6` complete strike ladders) on `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`.
+See [`docs/seeded-markets.json`](docs/seeded-markets.json) for all `25` active Mainnet pools and top `30` active Devnet crypto-strike pools (`55` total, `0` empty/expired pools, `6` complete strike ladders) on `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`, and [`docs/llms.txt`](docs/llms.txt) for concise verification & CLI indexing.
 
 ## License
 
