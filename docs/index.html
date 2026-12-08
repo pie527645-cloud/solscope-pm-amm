@@ -13,7 +13,7 @@
       <div class="brand">
         <span class="badge-live">SOLANA PERPS × pm-AMM</span>
         <h1>SolScope Terminal</h1>
-        <span class="sub">Program <code>GV1FM…N16y</code> · Jupiter Perps × Fair-Value Hedge &amp; Uniform LVR Studio</span>
+        <span class="sub">Program <code>GV1FM…N16y</code> · Phoenix × Jupiter Perps × Kraken OHLC · Fair-Value Hedge &amp; Uniform LVR Studio</span>
       </div>
       <div class="wallet-bar">
         <div class="cluster-switch" role="group" aria-label="Solana cluster">
@@ -37,7 +37,7 @@
         <div class="panel-header">
           <div>
             <h2>Perp-Linked pm-AMM Markets &amp; Arb Matrix</h2>
-            <p class="muted">Compares accrued pm-AMM prices (<code>L_eff = L₀√(T−t)</code>) vs Black-Scholes Perp <code>Φ(d₂)</code></p>
+            <p class="muted">Compares accrued pm-AMM prices (<code>L_eff = L₀√(T−t)</code>) vs Perp Fair Value <code>t₈</code> (M7 Garman-Klass/Close Vol)</p>
           </div>
           <div class="inline-controls">
             <button id="btn-filter-perp" class="action-btn secondary" type="button">Perp-Linked Only</button>
@@ -84,7 +84,7 @@
         <section class="panel">
           <div class="panel-header">
             <h2>Launch Perp-Strike Market (Devnet)</h2>
-            <span class="pill-tag">Auto-priced by Φ(d₂)</span>
+            <span class="pill-tag">Auto-priced by M7 t₈</span>
           </div>
           <form id="launch-form" class="launch-form">
             <div class="grid-2">

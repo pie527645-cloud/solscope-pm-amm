@@ -1,6 +1,7 @@
 /**
- * Live Perpetual Futures telemetry fetcher (Binance FAPI + CoinGecko fallback).
- * Works cleanly in both browser (CORS *) and Node 22+ fetch without API keys.
+ * Live Perpetual Futures & Spot/OHLC telemetry fetcher:
+ * Pacifica Perps + Phoenix Perps + Jupiter Perps/Price v3 + Kraken Public OHLC (720h),
+ * with CoinGecko & static snapshot fallbacks. Browser-CORS safe (US-legal, 0 API keys).
  */
 
 import {
@@ -16,20 +17,26 @@ import {
   type PhoenixPerpsInfo,
 } from "../core/perpFairValue.ts";
 
-const ASSET_SYMBOLS: Record<CryptoAsset, { binance: string; gecko: string; jupMint: string }> = {
+const ASSET_SYMBOLS: Record<CryptoAsset, { binance: string; gecko: string; kraken: string; coinbase: string; jupMint: string }> = {
   SOL: {
     binance: "SOLUSDT",
     gecko: "solana",
+    kraken: "SOLUSD",
+    coinbase: "SOL-USD",
     jupMint: "So11111111111111111111111111111111111111112",
   },
   BTC: {
     binance: "BTCUSDT",
     gecko: "bitcoin",
+    kraken: "XBTUSD",
+    coinbase: "BTC-USD",
     jupMint: "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh",
   },
   ETH: {
     binance: "ETHUSDT",
     gecko: "ethereum",
+    kraken: "ETHUSD",
+    coinbase: "ETH-USD",
     jupMint: "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs",
   },
 };
@@ -132,15 +139,17 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 6000): Promise<unkn
   }
 }
 
-const KLINE_CACHE_TTL_MS = 300_000;
-const KLINE_STORAGE_KEY = "solscope-pacifica-kline-cache-v1";
-const pacificaKlineCache = new Map<CryptoAsset, { fetchedAt: number; bars: OhlcBar[] }>();
-let pacificaKlineQueue: Promise<void> = Promise.resolve();
-let lastPacificaKlineReqAt = 0;
+const OHLC_CACHE_TTL_MS = 300_000;
+const OHLC_STORAGE_KEY = "solscope-ohlc-cache-v2";
+const PACIFICA_PRICES_TTL_MS = 60_000;
+const PACIFICA_COOLDOWN_MS = 90_000;
+const ohlcCache = new Map<CryptoAsset, { fetchedAt: number; bars: OhlcBar[] }>();
+let pacificaBlockedUntil = 0;
+let pacificaPriceCache: { fetchedAt: number; data: Partial<Record<CryptoAsset, PacificaPriceRow>> } | null = null;
 
-function readStoredKline(asset: CryptoAsset): { fetchedAt: number; bars: OhlcBar[] } | undefined {
+function readStoredOhlc(asset: CryptoAsset): { fetchedAt: number; bars: OhlcBar[] } | undefined {
   try {
-    const raw = globalThis.localStorage?.getItem(KLINE_STORAGE_KEY);
+    const raw = globalThis.localStorage?.getItem(OHLC_STORAGE_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Partial<Record<CryptoAsset, { fetchedAt: number; bars: OhlcBar[] }>>;
     const entry = parsed[asset];
@@ -151,79 +160,82 @@ function readStoredKline(asset: CryptoAsset): { fetchedAt: number; bars: OhlcBar
   return undefined;
 }
 
-function writeStoredKline(asset: CryptoAsset, entry: { fetchedAt: number; bars: OhlcBar[] }): void {
+function writeStoredOhlc(asset: CryptoAsset, entry: { fetchedAt: number; bars: OhlcBar[] }): void {
   try {
-    const raw = globalThis.localStorage?.getItem(KLINE_STORAGE_KEY);
+    const raw = globalThis.localStorage?.getItem(OHLC_STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     parsed[asset] = { fetchedAt: entry.fetchedAt, bars: entry.bars.slice(-720) };
-    globalThis.localStorage?.setItem(KLINE_STORAGE_KEY, JSON.stringify(parsed));
+    globalThis.localStorage?.setItem(OHLC_STORAGE_KEY, JSON.stringify(parsed));
   } catch {
     // Ignore storage quota errors in headless or private mode.
   }
 }
 
-async function schedulePacificaKline<T>(fn: () => Promise<T>): Promise<T> {
-  const prev = pacificaKlineQueue;
-  let release!: () => void;
-  pacificaKlineQueue = new Promise<void>((res) => {
-    release = res;
-  });
-  await prev;
-  try {
-    const waitMs = Math.max(0, 380 - (Date.now() - lastPacificaKlineReqAt));
-    if (waitMs > 0) await new Promise((res) => setTimeout(res, waitMs));
-    lastPacificaKlineReqAt = Date.now();
-    return await fn();
-  } finally {
-    release();
-  }
-}
-
-async function fetchPacificaKlinesCached(asset: CryptoAsset): Promise<OhlcBar[]> {
-  const mem = pacificaKlineCache.get(asset) ?? readStoredKline(asset);
+async function fetchKrakenOhlcCached(asset: CryptoAsset): Promise<OhlcBar[]> {
+  const mem = ohlcCache.get(asset) ?? readStoredOhlc(asset);
   const nowMs = Date.now();
-  if (mem && nowMs - mem.fetchedAt < KLINE_CACHE_TTL_MS) {
-    pacificaKlineCache.set(asset, mem);
+  if (mem && nowMs - mem.fetchedAt < OHLC_CACHE_TTL_MS) {
+    ohlcCache.set(asset, mem);
     return mem.bars;
   }
-  const startMs = nowMs - 30 * 86_400_000;
   try {
-    const klineRaw = (await schedulePacificaKline(() =>
-      fetchJsonWithTimeout(
-        `https://api.pacifica.fi/api/v1/kline?symbol=${asset}&interval=1h&start_time=${startMs}&end_time=${nowMs}`,
-        5000,
-      ),
-    )) as { data?: Array<{ o?: string | number; h?: string | number; l?: string | number; c?: string | number }> };
-    const bars: OhlcBar[] = (klineRaw.data ?? [])
-      .map((k) => ({ o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c) }))
+    const raw = (await fetchJsonWithTimeout(
+      `https://api.kraken.com/0/public/OHLC?pair=${ASSET_SYMBOLS[asset].kraken}&interval=60`,
+      5000,
+    )) as { error?: unknown[]; result?: Record<string, unknown> };
+    const result = raw.result ?? {};
+    const pairKey = Object.keys(result).find((k) => k !== "last");
+    const rows = pairKey && Array.isArray(result[pairKey]) ? (result[pairKey] as unknown[][]) : [];
+    const parsed = rows
+      .map((r) => ({ o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]) }))
       .filter((b) => Number.isFinite(b.o) && b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0);
+    // Kraken returns 721 entries with the current open 1h candle at the end; trim to 720 closed bars.
+    const bars = parsed.length > 720 ? parsed.slice(0, -1).slice(-720) : parsed;
     if (bars.length >= 12) {
       const entry = { fetchedAt: nowMs, bars };
-      pacificaKlineCache.set(asset, entry);
-      writeStoredKline(asset, entry);
+      ohlcCache.set(asset, entry);
+      writeStoredOhlc(asset, entry);
       return bars;
     }
   } catch {
-    // Plain-text 429 "Rate limit exceeded" or network blip; fall back to stale cache or Binance OHLC.
+    // Fall through cleanly to stale cache or CoinGecko fallback.
   }
   if (mem) return mem.bars;
   try {
-    const klinesRaw = await fetchJsonWithTimeout(
-      `https://fapi.binance.com/fapi/v1/klines?symbol=${ASSET_SYMBOLS[asset].binance}&interval=1h&limit=720`,
+    const cbRaw = await fetchJsonWithTimeout(
+      `https://api.exchange.coinbase.com/products/${ASSET_SYMBOLS[asset].coinbase}/candles?granularity=3600`,
       5000,
     );
-    const klines = Array.isArray(klinesRaw) ? (klinesRaw as unknown[][]) : [];
-    const bars = klines
-      .map((row) => ({ o: Number(row[1]), h: Number(row[2]), l: Number(row[3]), c: Number(row[4]) }))
-      .filter((b) => b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0);
+    const rows = Array.isArray(cbRaw) ? (cbRaw as unknown[][]) : [];
+    // Coinbase candles are [timeSec, low, high, open, close, vol] newest-first; reverse to chronological order.
+    const bars = rows
+      .map((r) => ({ o: Number(r[3]), h: Number(r[2]), l: Number(r[1]), c: Number(r[4]) }))
+      .filter((b) => Number.isFinite(b.o) && b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0)
+      .reverse();
     if (bars.length >= 12) {
       const entry = { fetchedAt: nowMs, bars };
-      pacificaKlineCache.set(asset, entry);
-      writeStoredKline(asset, entry);
+      ohlcCache.set(asset, entry);
+      writeStoredOhlc(asset, entry);
       return bars;
     }
   } catch {
-    // Binance may return 451 in restricted regions; caller handles fallback volatility cleanly.
+    // Fall through cleanly to CoinGecko 30d closes.
+  }
+  try {
+    const cg = (await fetchJsonWithTimeout(
+      `https://api.coingecko.com/api/v3/coins/${ASSET_SYMBOLS[asset].gecko}/market_chart?vs_currency=usd&days=30`,
+      5000,
+    )) as { prices?: Array<[number, number]> };
+    const pts = (cg.prices ?? []).map((p) => Number(p[1])).filter((p) => Number.isFinite(p) && p > 0);
+    const bars = pts.map((c) => ({ o: c, h: c, l: c, c }));
+    if (bars.length >= 12) {
+      const entry = { fetchedAt: nowMs, bars };
+      ohlcCache.set(asset, entry);
+      writeStoredOhlc(asset, entry);
+      return bars;
+    }
+  } catch {
+    // Keep clean offline volatility defaults if all external OHLC endpoints are unreachable.
   }
   return [];
 }
@@ -256,6 +268,13 @@ async function fetchJupiterPoolInfo(asset: CryptoAsset): Promise<JupiterPerpsPoo
 }
 
 async function fetchPacificaAll(): Promise<Partial<Record<CryptoAsset, PacificaPriceRow>>> {
+  const now = Date.now();
+  if (pacificaPriceCache && now - pacificaPriceCache.fetchedAt < PACIFICA_PRICES_TTL_MS) {
+    return pacificaPriceCache.data;
+  }
+  if (now < pacificaBlockedUntil) {
+    return pacificaPriceCache?.data ?? {};
+  }
   try {
     const raw = (await fetchJsonWithTimeout("https://api.pacifica.fi/api/v1/info/prices", 5000)) as {
       success?: boolean;
@@ -267,28 +286,37 @@ async function fetchPacificaAll(): Promise<Partial<Record<CryptoAsset, PacificaP
         out[row.symbol] = row;
       }
     }
+    pacificaPriceCache = { fetchedAt: now, data: out };
     return out;
   } catch {
-    return {};
+    pacificaBlockedUntil = now + PACIFICA_COOLDOWN_MS;
+    return pacificaPriceCache?.data ?? {};
   }
 }
 
-async function fetchBinanceFallback(asset: CryptoAsset, jupPerps: JupiterPerpsPoolInfo): Promise<PerpMarketTelemetry> {
+function buildVolStats(asset: CryptoAsset, bars: OhlcBar[]) {
+  const closes = bars.map((b) => b.c);
+  const bars7d = bars.slice(-168);
+  const realizedVol7d = closes.length >= 12 ? computeRealizedVolFromCloses(closes.slice(-168)) : FALLBACK_TELEMETRY[asset].realizedVol7d;
+  const realizedVol30d = closes.length >= 200 ? computeRealizedVolFromCloses(closes) : realizedVol7d;
+  const volGarmanKlass7d = bars7d.length >= 12 ? (computeGarmanKlassVol(bars7d) ?? undefined) : undefined;
+  const volGarmanKlass30d = bars.length >= 200 ? (computeGarmanKlassVol(bars) ?? volGarmanKlass7d) : volGarmanKlass7d;
+  return { realizedVol7d, realizedVol30d, volGarmanKlass7d, volGarmanKlass30d };
+}
+
+async function fetchBinanceFallbackNodeOnly(asset: CryptoAsset, jupPerps: JupiterPerpsPoolInfo, bars: OhlcBar[]): Promise<PerpMarketTelemetry> {
+  // Skip Binance FAPI in browser contexts so US clients never trigger HTTP 451 network errors.
+  if (typeof globalThis.window !== "undefined") {
+    return { ...FALLBACK_TELEMETRY[asset], ...buildVolStats(asset, bars), jupPerps, updatedAtIso: new Date().toISOString() };
+  }
   const sym = ASSET_SYMBOLS[asset].binance;
   try {
-    const [premRaw, oiRaw, klinesRaw] = await Promise.all([
-      fetchJsonWithTimeout(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`, 5000),
-      fetchJsonWithTimeout(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${sym}`, 5000),
-      fetchJsonWithTimeout(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=1h&limit=720`, 5000),
+    const [premRaw, oiRaw] = await Promise.all([
+      fetchJsonWithTimeout(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`, 4500),
+      fetchJsonWithTimeout(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${sym}`, 4500),
     ]);
-
     const prem = premRaw as Record<string, string | number>;
     const oi = oiRaw as Record<string, string | number>;
-    const klines = Array.isArray(klinesRaw) ? (klinesRaw as unknown[][]) : [];
-    const bars: OhlcBar[] = klines
-      .map((row) => ({ o: Number(row[1]), h: Number(row[2]), l: Number(row[3]), c: Number(row[4]) }))
-      .filter((b) => b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0);
-    const closes = bars.map((b) => b.c);
     const markPrice = Number(prem.markPrice);
     const indexPrice = Number(prem.indexPrice);
     const lastFundingRate8h = Number(prem.lastFundingRate);
@@ -297,12 +325,6 @@ async function fetchBinanceFallback(asset: CryptoAsset, jupPerps: JupiterPerpsPo
 
     const basisBps = indexPrice > 0 ? ((markPrice - indexPrice) / indexPrice) * 10_000 : 0;
     const fundingAprPct = annualizeFundingRate(lastFundingRate8h) * 100;
-    const bars7d = bars.slice(-168);
-    const realizedVol7d = computeRealizedVolFromCloses(closes.slice(-168));
-    const realizedVol30d = closes.length >= 200 ? computeRealizedVolFromCloses(closes) : realizedVol7d;
-    const volGarmanKlass7d = computeGarmanKlassVol(bars7d) ?? undefined;
-    const volGarmanKlass30d = bars.length >= 200 ? (computeGarmanKlassVol(bars) ?? volGarmanKlass7d) : volGarmanKlass7d;
-
     return {
       asset,
       symbol: `${asset}-PERP`,
@@ -311,10 +333,7 @@ async function fetchBinanceFallback(asset: CryptoAsset, jupPerps: JupiterPerpsPo
       basisBps,
       lastFundingRate8h: Number.isFinite(lastFundingRate8h) ? lastFundingRate8h : 0,
       fundingAprPct: Number.isFinite(fundingAprPct) ? fundingAprPct : 0,
-      realizedVol7d,
-      realizedVol30d,
-      volGarmanKlass7d,
-      volGarmanKlass30d,
+      ...buildVolStats(asset, bars),
       openInterestBase: Number.isFinite(openInterestBase) ? openInterestBase : 0,
       openInterestUsd: Number.isFinite(openInterestBase) ? openInterestBase * markPrice : 0,
       jupPerps,
@@ -322,32 +341,29 @@ async function fetchBinanceFallback(asset: CryptoAsset, jupPerps: JupiterPerpsPo
       source: "binance-fapi+jupiter-perps",
     };
   } catch {
-    return { ...FALLBACK_TELEMETRY[asset], jupPerps, updatedAtIso: new Date().toISOString() };
+    return { ...FALLBACK_TELEMETRY[asset], ...buildVolStats(asset, bars), jupPerps, updatedAtIso: new Date().toISOString() };
   }
 }
 
-async function fetchAssetTelemetry(
+function assembleAssetTelemetry(
   asset: CryptoAsset,
   pacRow: PacificaPriceRow | undefined,
+  phx: PhoenixPerpsInfo | undefined,
+  jupSpot: JupiterSpotInfo | undefined,
   jupPerps: JupiterPerpsPoolInfo,
-): Promise<PerpMarketTelemetry> {
+  bars: OhlcBar[],
+): PerpMarketTelemetry | null {
+  const vols = buildVolStats(asset, bars);
+  const nowIso = new Date().toISOString();
   if (pacRow) {
     const markPrice = Number(pacRow.mark);
     const indexPrice = Number(pacRow.oracle);
     const funding1h = Number(pacRow.funding);
     const openInterestBase = Number(pacRow.open_interest);
     if (Number.isFinite(markPrice) && markPrice > 0) {
-      const bars = await fetchPacificaKlinesCached(asset);
-      const closes = bars.map((b) => b.c);
       const basisBps = indexPrice > 0 ? ((markPrice - indexPrice) / indexPrice) * 10_000 : 0;
-      // Pacifica settles hourly (8,760 periods/year); convert 1h rate to 8h-equivalent + APR.
       const lastFundingRate8h = Number.isFinite(funding1h) ? funding1h * 8 : 0;
       const fundingAprPct = Number.isFinite(funding1h) ? funding1h * 8760 * 100 : 0;
-      const bars7d = bars.slice(-168);
-      const realizedVol7d = closes.length >= 12 ? computeRealizedVolFromCloses(closes.slice(-168)) : FALLBACK_TELEMETRY[asset].realizedVol7d;
-      const realizedVol30d = closes.length >= 200 ? computeRealizedVolFromCloses(closes) : realizedVol7d;
-      const volGarmanKlass7d = bars7d.length >= 12 ? (computeGarmanKlassVol(bars7d) ?? undefined) : undefined;
-      const volGarmanKlass30d = bars.length >= 200 ? (computeGarmanKlassVol(bars) ?? volGarmanKlass7d) : volGarmanKlass7d;
       return {
         asset,
         symbol: `${asset}-PERP`,
@@ -356,19 +372,43 @@ async function fetchAssetTelemetry(
         basisBps,
         lastFundingRate8h,
         fundingAprPct,
-        realizedVol7d,
-        realizedVol30d,
-        volGarmanKlass7d,
-        volGarmanKlass30d,
+        ...vols,
         openInterestBase: Number.isFinite(openInterestBase) ? openInterestBase : 0,
         openInterestUsd: Number.isFinite(openInterestBase) ? openInterestBase * markPrice : 0,
         jupPerps,
-        updatedAtIso: new Date().toISOString(),
-        source: "pacifica+jupiter-perps",
+        jupSpot,
+        phoenixPerps: phx,
+        updatedAtIso: nowIso,
+        source: phx ? "pacifica+phoenix+jupiter+kraken" : "pacifica+jupiter-perps",
       };
     }
   }
-  return fetchBinanceFallback(asset, jupPerps);
+  // If Pacifica is unavailable or rate-limited, prefer live Phoenix Perps + Jupiter Price v3 + Kraken OHLC over any static snapshot.
+  const liveMark = phx?.markPrice ?? jupSpot?.usdPrice;
+  if (liveMark && liveMark > 0) {
+    const indexPrice = jupSpot?.usdPrice ?? liveMark;
+    const fundingAprPct = phx?.fundingAprPct ?? 0;
+    const lastFundingRate8h = fundingAprPct / (100 * 3 * 365);
+    const openInterestUsd = phx?.openInterestUsd ?? 0;
+    return {
+      asset,
+      symbol: `${asset}-PERP`,
+      markPrice: liveMark,
+      indexPrice,
+      basisBps: indexPrice > 0 ? ((liveMark - indexPrice) / indexPrice) * 10_000 : 0,
+      lastFundingRate8h,
+      fundingAprPct,
+      ...vols,
+      openInterestBase: liveMark > 0 ? openInterestUsd / liveMark : 0,
+      openInterestUsd,
+      jupPerps,
+      jupSpot,
+      phoenixPerps: phx,
+      updatedAtIso: nowIso,
+      source: phx ? "phoenix+jupiter+kraken" : "jupiter-price-v3+kraken",
+    };
+  }
+  return null;
 }
 
 async function fetchJupiterSpotAll(): Promise<Partial<Record<CryptoAsset, JupiterSpotInfo>>> {
@@ -428,37 +468,43 @@ async function fetchPhoenixAll(): Promise<Partial<Record<CryptoAsset, PhoenixPer
   }
 }
 
-/** Fetch live SOL, BTC, and ETH Solana-native (Pacifica + Jupiter + Phoenix) telemetry with CEX/CoinGecko fallback. */
+/**
+ * Fetch live SOL, BTC, and ETH telemetry:
+ * Primary: Phoenix Perps + Jupiter Perps/Price v3 + Kraken Public OHLC (720h, US-legal browser CORS 200).
+ * Fallback: Pacifica Perps (on-demand if Phoenix misses an asset) -> Binance (Node) -> CoinGecko -> snapshot.
+ */
 export async function fetchAllPerpTelemetry(): Promise<Record<CryptoAsset, PerpMarketTelemetry>> {
-  const [pacMap, jupSpots, phxMap, jupSol, jupBtc, jupEth] = await Promise.all([
-    fetchPacificaAll(),
+  const [jupSpots, phxMap, jupSol, jupBtc, jupEth, barsSol, barsBtc, barsEth] = await Promise.all([
     fetchJupiterSpotAll(),
     fetchPhoenixAll(),
     fetchJupiterPoolInfo("SOL"),
     fetchJupiterPoolInfo("BTC"),
     fetchJupiterPoolInfo("ETH"),
+    fetchKrakenOhlcCached("SOL"),
+    fetchKrakenOhlcCached("BTC"),
+    fetchKrakenOhlcCached("ETH"),
   ]);
 
-  const [sol, btc, eth] = await Promise.all([
-    fetchAssetTelemetry("SOL", pacMap.SOL, jupSol),
-    fetchAssetTelemetry("BTC", pacMap.BTC, jupBtc),
-    fetchAssetTelemetry("ETH", pacMap.ETH, jupEth),
-  ]);
+  const needPacifica = !phxMap.SOL || !phxMap.BTC || !phxMap.ETH;
+  const pacMap = needPacifica ? await fetchPacificaAll() : {};
+
+  const jupMap: Record<CryptoAsset, JupiterPerpsPoolInfo> = { SOL: jupSol, BTC: jupBtc, ETH: jupEth };
+  const barsMap: Record<CryptoAsset, OhlcBar[]> = { SOL: barsSol, BTC: barsBtc, ETH: barsEth };
+
+  const sol =
+    assembleAssetTelemetry("SOL", pacMap.SOL, phxMap.SOL, jupSpots.SOL, jupMap.SOL, barsMap.SOL) ??
+    (await fetchBinanceFallbackNodeOnly("SOL", jupMap.SOL, barsMap.SOL));
+  const btc =
+    assembleAssetTelemetry("BTC", pacMap.BTC, phxMap.BTC, jupSpots.BTC, jupMap.BTC, barsMap.BTC) ??
+    (await fetchBinanceFallbackNodeOnly("BTC", jupMap.BTC, barsMap.BTC));
+  const eth =
+    assembleAssetTelemetry("ETH", pacMap.ETH, phxMap.ETH, jupSpots.ETH, jupMap.ETH, barsMap.ETH) ??
+    (await fetchBinanceFallbackNodeOnly("ETH", jupMap.ETH, barsMap.ETH));
 
   const map: Record<CryptoAsset, PerpMarketTelemetry> = { SOL: sol, BTC: btc, ETH: eth };
   for (const a of ["SOL", "BTC", "ETH"] as CryptoAsset[]) {
-    const js = jupSpots[a];
-    if (js) {
-      map[a].jupSpot = js;
-      if (map[a].source === "snapshot-fallback") {
-        map[a].markPrice = js.usdPrice;
-        map[a].indexPrice = js.usdPrice;
-        map[a].source = "jupiter-price-v3+perps";
-      }
-    }
-    if (phxMap[a]) {
-      map[a].phoenixPerps = phxMap[a];
-    }
+    if (jupSpots[a]) map[a].jupSpot = jupSpots[a];
+    if (phxMap[a]) map[a].phoenixPerps = phxMap[a];
   }
 
   if (sol.source === "snapshot-fallback") {
