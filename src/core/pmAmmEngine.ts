@@ -4,7 +4,7 @@
  * and LVR comparison vs CPMM and LMSR.
  */
 
-import { capitalPhi, i80f48ToNumber, phi, phiInv } from "./normalMath.ts";
+import { capitalPhi, i80f48ToNumber, phi, phiInv, studentT8DigitalCall } from "./normalMath.ts";
 
 export const SWAP_FEE_BPS = 200; // 2% fee on USDC leg; YES<->NO is free
 export const Z_CLAMP = 5.9; // Program sell-side z clamp
@@ -92,25 +92,54 @@ export interface AmmBenchmarkRow {
   lmsrDailyLvrPct: number;
 }
 
+export interface LpStressScenario {
+  spotShockPct: number;
+  shockedSpot: number;
+  fairProbYes: number;
+  pmAmmValueUsdc: number;
+  cpmmValueUsdc: number;
+  hedgedPmAmmValueUsdc: number;
+  pmAmmPnlPct: number;
+  cpmmPnlPct: number;
+  hedgedPnlPct: number;
+  pmVsCpmmUsdc: number;
+}
+
+export interface LpStressBacktestReport {
+  initialPoolUsdc: number;
+  initialProbYes: number;
+  remainingHours: number;
+  lpDeltaHedgeUnits: number;
+  scenarios: LpStressScenario[];
+}
+
 const baseCurve = (u: number): number => u * capitalPhi(u) + phi(u);
 
 function solveU(fn: (u: number) => number, target: number, increasing: boolean): number {
-  let lo = -40;
-  let hi = 40;
-  for (let i = 0; i < 160; i++) {
+  const mag = Math.max(40, Math.abs(target) + 16);
+  let lo = -mag;
+  let hi = mag;
+  for (let i = 0; i < 96; i++) {
     const mid = 0.5 * (lo + hi);
     const val = fn(mid);
     if (increasing ? val < target : val > target) lo = mid;
     else hi = mid;
+    if (hi - lo < 1e-12) break;
   }
   return 0.5 * (lo + hi);
 }
 
-const xFromY = (y: number, L: number): number => y - L * solveU(baseCurve, y / L, true);
+const xFromY = (y: number, L: number): number => {
+  const ratio = y / L;
+  if (ratio > 10) return Math.max(0, y - L * ratio);
+  return Math.max(0, y - L * solveU(baseCurve, ratio, true));
+};
 
 const yFromX = (x: number, L: number): number => {
-  const u = solveU((v) => baseCurve(v) - v, x / L, false);
-  return x + u * L;
+  const ratio = x / L;
+  if (ratio > 10) return Math.max(0, x - L * ratio);
+  const u = solveU((v) => baseCurve(v) - v, ratio, false);
+  return Math.max(0, x + u * L);
 };
 
 /** Build synthetic accrued pm-AMM market reserves in raw 6-decimal units from L0, initialPrice, and remaining time. */
@@ -199,7 +228,6 @@ function curveOutAndReserves(
   dIn: number,
 ): { grossOut: number; nextX: number; nextY: number } {
   const { x, y, lEff: L } = state;
-  const clampZ = (z: number) => Math.max(-Z_CLAMP, Math.min(Z_CLAMP, z));
   switch (direction) {
     case "usdcToYes": {
       const nextY = y + dIn;
@@ -212,16 +240,18 @@ function curveOutAndReserves(
       return { grossOut: dIn + (y - nextY), nextX, nextY };
     }
     case "yesToUsdc": {
-      const z = clampZ((y - x - dIn) / L);
-      const nextX = x + dIn;
-      const nextY = L * baseCurve(z);
-      return { grossOut: y - nextY, nextX, nextY };
+      const z = (y - x - dIn) / L;
+      const nextY = z <= -10 ? 0 : z >= 10 ? L * z : L * baseCurve(z);
+      const grossOut = Math.max(0, y - nextY);
+      const nextX = Math.max(0, x + dIn - grossOut);
+      return { grossOut, nextX, nextY };
     }
     case "noToUsdc": {
-      const z = clampZ((y - x + dIn) / L);
-      const nextY = y + dIn;
-      const nextX = L * (baseCurve(z) - z);
-      return { grossOut: x - nextX, nextX, nextY };
+      const z = (y - x + dIn) / L;
+      const nextX = z >= 10 ? 0 : z <= -10 ? -L * z : L * (baseCurve(z) - z);
+      const grossOut = Math.max(0, x - nextX);
+      const nextY = Math.max(0, y + dIn - grossOut);
+      return { grossOut, nextX, nextY };
     }
     case "yesToNo": {
       const nextX = x + dIn;
@@ -274,7 +304,7 @@ export function quoteSwapExact(
     amountInRaw,
     outRaw,
     feeRaw: feeIn + feeOut,
-    avgPrice: outRaw > 0 ? amountInRaw / outRaw : 0,
+    avgPrice: usdcOut ? (amountInRaw > 0 ? outRaw / amountInRaw : 0) : (outRaw > 0 ? amountInRaw / outRaw : 0),
     priceBefore: state.priceYes,
     priceAfter,
     priceImpactAbs: Math.abs(priceAfter - state.priceYes),
@@ -320,8 +350,9 @@ export function solveOptimalArb(
     return targetSideProb * (quote.outRaw / 1e6) - qUsdc;
   };
 
-  // Pool-proportional marginal probe checks whether edge clears the 2% USDC fee.
-  const minProbe = Math.max(0.01, Math.min(0.25, state.poolValueUsdc * 0.02));
+  // Invariant-scaled marginal probe avoids tail collapse when P is near 0 or 1.
+  const scaleUsdc = state.lEff / 1e6;
+  const minProbe = Math.max(0.01, Math.min(0.25, Math.max(state.poolValueUsdc, scaleUsdc * 0.4) * 0.02));
   const minTestEv = evUsdc(minProbe);
   if (minTestEv <= 0) {
     return {
@@ -340,8 +371,11 @@ export function solveOptimalArb(
     };
   }
 
-  // Bracket and golden-section optimize concave EV(q).
-  const maxQ = Math.max(2, Math.min(25_000, state.poolValueUsdc * 12));
+  // Bracket and golden-section optimize concave EV(q) with tail-safe upper bound expansion.
+  let maxQ = Math.max(2, Math.min(250_000, Math.max(state.poolValueUsdc * 12, scaleUsdc * 12)));
+  while (maxQ < 500_000 && evUsdc(maxQ) > evUsdc(maxQ * 0.85)) {
+    maxQ *= 2;
+  }
   let lo = minProbe;
   let hi = maxQ;
   const invPhi = (Math.sqrt(5) - 1) / 2;
@@ -422,9 +456,9 @@ export function compareAmmLvrCurves(poolValueAtHalfUsdc: number, remainingHours:
     const cpmmVal = 2 * Math.sqrt(cpmmK * p * (1 - p));
     const tailFactor = 0.25 / Math.max(p * (1 - p), 0.04);
     const cpmmDailyLvrPct = pmDailyFracPct * tailFactor;
-    // LMSR value remaining under uniform liquidity parameter b at p vs pm-AMM uniform ratio.
-    const lmsrVal = Math.max(0.05, lmsrB * (p * Math.log(p) + (1 - p) * Math.log(1 - p) + Math.LN2));
-    const lmsrDailyLvrPct = (pmDailyFracPct * (poolValueAtHalfUsdc / lmsrVal) * (p * (1 - p))) / 0.25;
+    // LMSR market-maker max remaining value is b * H_2(p); relative LVR scales inversely with p*(1-p)*H_2(p).
+    const h2 = Math.max(0.01, -(p * Math.log(p) + (1 - p) * Math.log(1 - p)));
+    const lmsrDailyLvrPct = pmDailyFracPct * ((0.25 * Math.LN2) / (p * (1 - p) * h2));
 
     return {
       price: p,
@@ -435,4 +469,187 @@ export function compareAmmLvrCurves(poolValueAtHalfUsdc: number, remainingHours:
       lmsrDailyLvrPct,
     };
   });
+}
+
+/**
+ * Stress-test pm-AMM LP inventory vs equivalent CPMM pool and a Perp delta-hedged pm-AMM LP
+ * across spot shocks [-25%, +25%] after a fraction of the market horizon has elapsed.
+ */
+export function runLpHedgeStressBacktest(params: {
+  poolUsdc: number;
+  markPrice: number;
+  strike: number;
+  comparator?: "above" | "below";
+  horizonHours: number;
+  volatility: number;
+  fundingAprPct?: number;
+  elapsedFrac?: number;
+}): LpStressBacktestReport {
+  const poolUsdc = Math.max(10, params.poolUsdc);
+  const comp = params.comparator ?? "above";
+  const elapsedFrac = Math.min(0.9, Math.max(0.05, params.elapsedFrac ?? 0.5));
+  const totalYears = Math.max(params.horizonHours, 1) / 8760;
+  const remainingHours = Math.max(1, params.horizonHours * (1 - elapsedFrac));
+  const remYears = remainingHours / 8760;
+  const drift = (params.fundingAprPct ?? 0) / 100;
+  const clampProb = (p: number) => Math.min(0.97, Math.max(0.03, p));
+
+  const m0 = studentT8DigitalCall(params.markPrice, params.strike, totalYears, params.volatility, 0);
+  const initialProbYes = clampProb(comp === "above" ? m0.probability : 1 - m0.probability);
+  const lEff0 = (poolUsdc * 1e6) / phi(phiInv(initialProbYes));
+  const decayRatio = Math.sqrt(1 - elapsedFrac);
+  const cpmmK = (poolUsdc / (2 * Math.sqrt(initialProbYes * (1 - initialProbYes)))) ** 2;
+  const daysElapsed = (params.horizonHours * elapsedFrac) / 24;
+  const uniformDailyLvr = 1 / (2 * (Math.max(params.horizonHours, 1) / 24));
+
+  // Capped first-order Perp delta hedge (0.35x pool notional cap prevents binary negative-gamma blowup).
+  const dVdP = -(lEff0 / 1e6) * phiInv(initialProbYes);
+  const sign = comp === "above" ? 1 : -1;
+  const rawHedgeUnits = -(dVdP * sign * m0.digitalDeltaPerDollar);
+  const maxHedgeUnits = (poolUsdc * 0.35) / Math.max(params.markPrice, 1e-6);
+  const lpDeltaHedgeUnits = Math.sign(rawHedgeUnits) * Math.min(Math.abs(rawHedgeUnits), maxHedgeUnits);
+
+  const shocks = [-25, -15, -5, 0, 5, 15, 25];
+  const scenarios: LpStressScenario[] = shocks.map((spotShockPct) => {
+    const shockedSpot = params.markPrice * (1 + spotShockPct / 100);
+    const mT = studentT8DigitalCall(shockedSpot, params.strike, remYears, params.volatility, 0);
+    const fairProbYes = clampProb(comp === "above" ? mT.probability : 1 - mT.probability);
+
+    // Active pm-AMM reserves (scaled by sqrt(1-f)) + released cumYes/No excess minus Uniform LVR bleed.
+    const activePm = (lEff0 * decayRatio * phi(phiInv(fairProbYes))) / 1e6;
+    const pMid = 0.5 * (initialProbYes + fairProbYes);
+    const releasedPm = (1 - decayRatio) * ((lEff0 * phi(phiInv(pMid))) / 1e6);
+    const pmLvrCost = poolUsdc * uniformDailyLvr * daysElapsed * 0.5;
+    const pmAmmValueUsdc = Math.max(0, activePm + releasedPm - pmLvrCost);
+
+    const cpmmTailFactor = 0.25 / Math.max(pMid * (1 - pMid), 0.04);
+    const cpmmBase = 2 * Math.sqrt(cpmmK * fairProbYes * (1 - fairProbYes));
+    const cpmmValueUsdc = Math.max(0, cpmmBase - poolUsdc * uniformDailyLvr * daysElapsed * cpmmTailFactor);
+
+    const hedgePnl = lpDeltaHedgeUnits * (shockedSpot - params.markPrice);
+    const hedgedPmAmmValueUsdc = pmAmmValueUsdc + hedgePnl;
+    return {
+      spotShockPct,
+      shockedSpot,
+      fairProbYes,
+      pmAmmValueUsdc,
+      cpmmValueUsdc,
+      hedgedPmAmmValueUsdc,
+      pmAmmPnlPct: ((pmAmmValueUsdc - poolUsdc) / poolUsdc) * 100,
+      cpmmPnlPct: ((cpmmValueUsdc - poolUsdc) / poolUsdc) * 100,
+      hedgedPnlPct: ((hedgedPmAmmValueUsdc - poolUsdc) / poolUsdc) * 100,
+      pmVsCpmmUsdc: pmAmmValueUsdc - cpmmValueUsdc,
+    };
+  });
+
+  return {
+    initialPoolUsdc: poolUsdc,
+    initialProbYes,
+    remainingHours,
+    lpDeltaHedgeUnits,
+    scenarios,
+  };
+}
+
+export interface LpBreakevenMetrics {
+  poolValueUsdc: number;
+  remainingHours: number;
+  theoDailyLvrPct: number;
+  empNetBleedPctPerDay: number;
+  theoDailyLvrUsdc: number;
+  empNetBleedUsdc: number;
+  reqTurnoverTheo: number;
+  reqTurnoverEmp: number;
+  reqDailyVolumeEmpUsdc: number;
+  currentTurnoverMultiple: number;
+  netDailyYieldUsdc: number;
+  netDailyYieldPct: number;
+  isNetProfitable: boolean;
+}
+
+/** Empirical pm-AMM LP fee vs uniform LVR breakeven turnover estimator calibrated on SOL/BTC/ETH 1h data. */
+export function computeLpBreakevenMetrics(params: {
+  poolValueUsdc: number;
+  remainingHours: number;
+  swapFeeBps?: number;
+  dailyVolumeUsdc?: number;
+}): LpBreakevenMetrics {
+  const poolUsdc = Math.max(1, params.poolValueUsdc);
+  const remHours = Math.max(1, params.remainingHours);
+  const feeRate = (params.swapFeeBps ?? 200) / 10_000;
+  const estDailyVolUsdc = Math.max(0, params.dailyVolumeUsdc ?? 0);
+
+  const remDays = Math.max(remHours / 24, 1 / 24);
+  const theoDailyLvrPct = (1 / (2 * remDays)) * 100;
+  const clampedH = Math.min(168, Math.max(24, remHours));
+  const empNetRatio = 0.716 + ((clampedH - 24) / (168 - 24)) * (0.777 - 0.716);
+  const empNetBleedPctPerDay = feeRate >= 0.015 ? theoDailyLvrPct * empNetRatio : theoDailyLvrPct * 0.95;
+
+  const theoDailyLvrUsdc = (poolUsdc * theoDailyLvrPct) / 100;
+  const empNetBleedUsdc = (poolUsdc * empNetBleedPctPerDay) / 100;
+  const reqTurnoverTheo = feeRate > 0 ? theoDailyLvrPct / (feeRate * 100) : Infinity;
+  const reqTurnoverEmp = feeRate > 0 ? empNetBleedPctPerDay / (feeRate * 100) : Infinity;
+  const dailyFeeUsdc = estDailyVolUsdc * feeRate;
+  const netDailyYieldUsdc = dailyFeeUsdc - empNetBleedUsdc;
+
+  return {
+    poolValueUsdc: poolUsdc,
+    remainingHours: remHours,
+    theoDailyLvrPct,
+    empNetBleedPctPerDay,
+    theoDailyLvrUsdc,
+    empNetBleedUsdc,
+    reqTurnoverTheo,
+    reqTurnoverEmp,
+    reqDailyVolumeEmpUsdc: poolUsdc * reqTurnoverEmp,
+    currentTurnoverMultiple: estDailyVolUsdc / poolUsdc,
+    netDailyYieldUsdc,
+    netDailyYieldPct: (netDailyYieldUsdc / poolUsdc) * 100,
+    isNetProfitable: netDailyYieldUsdc >= 0,
+  };
+}
+
+export interface PerpHedgeExecutionPlan {
+  rebalanceIntervalHours: number;
+  pinFreezeHours: number;
+  inPinZone: boolean;
+  minRebalanceDeadbandUsd: number;
+  rawNotionalUsd: number;
+  recommendedUnits: number;
+  recommendedNotionalUsd: number;
+  wasNotionalCapped: boolean;
+  hedgeModeLabel: string;
+}
+
+/** Generate practical 4h + pin-freeze + 4x notional-capped Perp delta-hedge policy for binary arb trades. */
+export function recommendPerpHedgeExecution(params: {
+  rawPerpHedgeUnits: number;
+  spotPrice: number;
+  tokensOutFaceUsdc: number;
+  remainingHours: number;
+  totalHorizonHours?: number;
+}): PerpHedgeExecutionPlan {
+  const { rawPerpHedgeUnits, spotPrice, tokensOutFaceUsdc, remainingHours, totalHorizonHours = 72 } = params;
+  const notionalUsd = Math.abs(rawPerpHedgeUnits) * spotPrice;
+  const pinFreezeHours = Math.max(2, 0.08 * totalHorizonHours);
+  const inPinZone = remainingHours <= pinFreezeHours;
+  const maxNotionalUsd = totalHorizonHours <= 24 ? Math.max(tokensOutFaceUsdc * 12, 0) : tokensOutFaceUsdc * 4;
+  const cappedNotionalUsd = Math.min(notionalUsd, maxNotionalUsd);
+  const recommendedUnits = spotPrice > 0 ? Math.sign(rawPerpHedgeUnits) * (cappedNotionalUsd / spotPrice) : 0;
+
+  return {
+    rebalanceIntervalHours: 4,
+    pinFreezeHours,
+    inPinZone,
+    minRebalanceDeadbandUsd: tokensOutFaceUsdc * 0.05,
+    rawNotionalUsd: notionalUsd,
+    recommendedUnits: inPinZone ? 0 : recommendedUnits,
+    recommendedNotionalUsd: inPinZone ? 0 : cappedNotionalUsd,
+    wasNotionalCapped: notionalUsd > maxNotionalUsd,
+    hedgeModeLabel: inPinZone
+      ? `PIN_FREEZE (<= ${pinFreezeHours.toFixed(1)}h TTL)`
+      : notionalUsd > maxNotionalUsd
+        ? "4H_REBAL_CAP_4X"
+        : "4H_REBAL_PIN_GUARD",
+  };
 }

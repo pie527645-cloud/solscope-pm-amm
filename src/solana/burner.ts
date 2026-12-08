@@ -61,16 +61,30 @@ export function resetDevnetBurner(): Keypair {
   return kp;
 }
 
-export async function getDevnetBalances(connection: Connection, owner: PublicKey): Promise<WalletBalances> {
-  const ata = getAssociatedTokenAddressSync(SOLANA_CLUSTERS.devnet.usdcMint, owner);
+export interface ExternalSolanaWallet {
+  publicKey: PublicKey;
+  signTransaction<T extends Transaction | VersionedTransaction>(tx: T): Promise<T>;
+  signAllTransactions?<T extends Transaction | VersionedTransaction>(txs: T[]): Promise<T[]>;
+}
+
+export async function getClusterBalances(
+  connection: Connection,
+  owner: PublicKey,
+  cluster: "devnet" | "mainnet" = "devnet",
+): Promise<WalletBalances> {
+  const ata = getAssociatedTokenAddressSync(SOLANA_CLUSTERS[cluster].usdcMint, owner);
   const [lamports, usdc] = await Promise.all([
-    connection.getBalance(owner),
+    connection.getBalance(owner).catch(() => 0),
     connection
       .getTokenAccountBalance(ata)
       .then((b) => Number(b.value.uiAmount ?? 0))
       .catch(() => 0),
   ]);
   return { sol: lamports / LAMPORTS_PER_SOL, usdc };
+}
+
+export async function getDevnetBalances(connection: Connection, owner: PublicKey): Promise<WalletBalances> {
+  return getClusterBalances(connection, owner, "devnet");
 }
 
 export async function fundDevnetBurner(connection: Connection, owner: PublicKey): Promise<FundOutcome> {
@@ -103,6 +117,26 @@ export async function fundDevnetBurner(connection: Connection, owner: PublicKey)
   } catch (e) {
     return { funded: false, reason: e instanceof Error ? e.message : String(e) };
   }
+}
+
+export function createWalletPmAmmClient(
+  connection: Connection,
+  extWallet: ExternalSolanaWallet,
+  cluster: "devnet" | "mainnet" = "devnet",
+): PmAmmClient {
+  const wallet = {
+    publicKey: extWallet.publicKey,
+    signTransaction: <T extends Transaction | VersionedTransaction>(tx: T) => extWallet.signTransaction(tx),
+    signAllTransactions: async <T extends Transaction | VersionedTransaction>(txs: T[]) => {
+      if (extWallet.signAllTransactions) return extWallet.signAllTransactions(txs);
+      const signed: T[] = [];
+      for (const tx of txs) signed.push(await extWallet.signTransaction(tx));
+      return signed;
+    },
+  };
+  const provider = new AnchorProvider(connection, wallet as AnchorProvider["wallet"], { commitment: "confirmed" });
+  const cfg = SOLANA_CLUSTERS[cluster];
+  return PmAmmClient.fromProvider(provider, cfg.programId, cfg.usdcMint);
 }
 
 export function createBurnerPmAmmClient(connection: Connection, kp: Keypair): PmAmmClient {

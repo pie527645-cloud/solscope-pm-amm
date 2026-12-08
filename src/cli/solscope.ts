@@ -6,8 +6,16 @@
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
-import { buildSyntheticMarket, compareAmmLvrCurves } from "../core/pmAmmEngine.ts";
-import { analyzeMarketWithPerp, checkGroupCoherence, parseCryptoStrikeQuestion, type CryptoAsset } from "../core/perpFairValue.ts";
+import { buildSyntheticMarket, compareAmmLvrCurves, runLpHedgeStressBacktest } from "../core/pmAmmEngine.ts";
+import { optimizePartitionDutchBook } from "../core/coherenceOptimizer.ts";
+import {
+  analyzeMarketWithPerp,
+  checkGroupCoherence,
+  computeJupiterHedgeCost,
+  parseCryptoStrikeQuestion,
+  selectHorizonAnnualVol,
+  type CryptoAsset,
+} from "../core/perpFairValue.ts";
 import { fetchAllPerpTelemetry } from "../feeds/perpFeed.ts";
 import { sdkMarketToAccruedState } from "../solana/pmAmmHelpers.ts";
 
@@ -59,7 +67,31 @@ async function main(): Promise<void> {
       perpFairProbYes: Number(signal.fairProbYes.toFixed(4)),
       impliedVolPct: signal.impliedVol !== null ? Number((signal.impliedVol * 100).toFixed(2)) : null,
       arbPlan: signal.arbPlan,
+      jupiterHedgeCost: computeJupiterHedgeCost(signal.arbPlan, signal.perp, hours),
     }, null, 2));
+    return;
+  }
+
+  if (cmd === "backtest") {
+    const asset = ((flags.asset || "SOL").toUpperCase() as CryptoAsset);
+    const strike = Number(flags.strike || "62");
+    const pool = Number(flags.pool || "1000");
+    const hours = Number(flags.hours || "48");
+    const elapsedFrac = Number(flags.elapsed || "0.5");
+    const comp = flags.comp === "below" ? "below" : "above";
+    const telemetries = await fetchAllPerpTelemetry();
+    const perp = telemetries[asset];
+    const report = runLpHedgeStressBacktest({
+      poolUsdc: pool,
+      markPrice: perp.markPrice,
+      strike,
+      comparator: comp,
+      horizonHours: hours,
+      volatility: selectHorizonAnnualVol(perp, hours),
+      fundingAprPct: 0,
+      elapsedFrac,
+    });
+    console.log(JSON.stringify({ asset, markPrice: perp.markPrice, jupPerps: perp.jupPerps, report }, null, 2));
     return;
   }
 
@@ -75,7 +107,22 @@ async function main(): Promise<void> {
       .split(",")
       .map((s) => Number(s.trim()))
       .filter((n) => Number.isFinite(n));
-    console.log(JSON.stringify(checkGroupCoherence(prices), null, 2));
+    const nowSecs = Math.floor(Date.now() / 1000);
+    const synth = prices.map((p, idx) =>
+      buildSyntheticMarket({
+        address: `leg-${idx + 1}`,
+        marketId: idx + 1,
+        name: `Outcome #${idx + 1}`,
+        depositUsdc: 500,
+        initialProbYes: Math.min(0.99, Math.max(0.01, p)),
+        nowSecs,
+        durationSecs: 86_400,
+      }),
+    );
+    console.log(JSON.stringify({
+      coherence: checkGroupCoherence(prices),
+      dutchBook: optimizePartitionDutchBook(synth),
+    }, null, 2));
     return;
   }
 
@@ -125,7 +172,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error(`Unknown command: ${cmd}. Use: arb | lvr | coherence | telemetry | onchain`);
+  console.error(`Unknown command: ${cmd}. Use: arb | lvr | coherence | telemetry | onchain | backtest`);
   process.exitCode = 1;
 }
 

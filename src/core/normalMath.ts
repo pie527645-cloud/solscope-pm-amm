@@ -1,5 +1,5 @@
 /**
- * Pure Gaussian, Q64.64 fixed-point, and Black-Scholes binary option helpers.
+ * Pure Gaussian, Student-t8, Anchor I80F48 fixed-point, and binary option helpers.
  * Zero chain or runtime dependencies so both Node tests and browser bundles share exact behavior.
  */
 
@@ -72,7 +72,7 @@ export function phiInv(p: number): number {
   return x;
 }
 
-/** Precision-preserving conversion from Anchor I80F48 (Q64.64 with 2^48 fractional scale) to float64. */
+/** Precision-preserving conversion from Anchor I80F48 (80-bit integer, 48-bit fraction, 2^48 scale) to float64. */
 export function i80f48ToNumber(raw: { toString(): string } | bigint | number): number {
   if (typeof raw === "number") return raw / 2 ** 48;
   const bn = typeof raw === "bigint" ? raw : BigInt(raw.toString());
@@ -119,9 +119,57 @@ export function blackScholesDigitalCall(
   return { probability, d2, digitalDeltaPerDollar, spotSensitivityPerPct };
 }
 
+const INV_SQRT_6 = 1 / Math.sqrt(6);
+
+/** Closed-form CDF of unit-variance Student-t (df = 8), matching incomplete beta to < 1e-12. */
+export function studentT8Cdf(z: number): number {
+  if (!Number.isFinite(z)) return z > 0 ? 1 : 0;
+  if (z < -12) return 0;
+  if (z > 12) return 1;
+  const d = 6 + z * z;
+  const s = z / Math.sqrt(d);
+  const c2 = 6 / d;
+  return 0.5 + 0.5 * s * (1 + c2 * (0.5 + c2 * (0.375 + 0.3125 * c2)));
+}
+
+/** Exact probability density d/dz studentT8Cdf(z) = (35 / (32 * sqrt(6))) * (6 / (6 + z^2))^4.5. */
+export function studentT8Pdf(z: number): number {
+  if (!Number.isFinite(z) || Math.abs(z) > 25) return 0;
+  const c2 = 6 / (6 + z * z);
+  return (35 / 32) * INV_SQRT_6 * Math.pow(c2, 4.5);
+}
+
 /**
- * Solve annualized implied volatility where Black-Scholes digital call matches `targetProb`.
- * Returns null if `targetProb` cannot be matched monotonically on sigma in [0.02, 5.0].
+ * Cash-or-nothing digital call probability P(S_T > K) under unit-variance Student-t8 (df = 8).
+ * Use annualDrift = 0 for empirically calibrated crypto expiry odds.
+ */
+export function studentT8DigitalCall(
+  spot: number,
+  strike: number,
+  yearsToExpiry: number,
+  annualVol: number,
+  annualDrift: number = 0,
+): DigitalOptionMetrics {
+  if (spot <= 0 || strike <= 0) {
+    throw new Error("Spot and strike must be positive");
+  }
+  if (yearsToExpiry <= 0) {
+    const p = spot > strike ? 1 : spot < strike ? 0 : 0.5;
+    return { probability: p, d2: spot > strike ? 12 : -12, digitalDeltaPerDollar: 0, spotSensitivityPerPct: 0 };
+  }
+  const vol = Math.max(annualVol, 1e-4);
+  const sqrtT = Math.sqrt(yearsToExpiry);
+  const volSqrtT = vol * sqrtT;
+  const d2 = (Math.log(spot / strike) + (annualDrift - 0.5 * vol * vol) * yearsToExpiry) / volSqrtT;
+  const probability = Math.min(0.9999, Math.max(0.0001, studentT8Cdf(d2)));
+  const digitalDeltaPerDollar = studentT8Pdf(d2) / (spot * volSqrtT);
+  const spotSensitivityPerPct = digitalDeltaPerDollar * (spot * 0.01);
+  return { probability, d2, digitalDeltaPerDollar, spotSensitivityPerPct };
+}
+
+/**
+ * Solve annualized implied volatility matching `targetProb` on the physical branch
+ * (clamped at sigmaPeak = sqrt(-2 * logMoneyness / T) for OTM calls so root stays unique).
  */
 export function solveImpliedVolatility(
   targetProb: number,
@@ -129,31 +177,22 @@ export function solveImpliedVolatility(
   strike: number,
   yearsToExpiry: number,
   annualDrift: number = 0,
+  useStudentT8: boolean = false,
 ): number | null {
   if (targetProb <= 0.001 || targetProb >= 0.999 || yearsToExpiry <= 0 || spot <= 0 || strike <= 0) {
     return null;
   }
-  const f = (sigma: number) => blackScholesDigitalCall(spot, strike, yearsToExpiry, sigma, annualDrift).probability - targetProb;
+  const pricer = useStudentT8 ? studentT8DigitalCall : blackScholesDigitalCall;
+  const f = (sigma: number) => pricer(spot, strike, yearsToExpiry, sigma, annualDrift).probability - targetProb;
+  const adjLogM = Math.log(spot / strike) + annualDrift * yearsToExpiry;
+  const sigmaPeak = adjLogM < 0 ? Math.sqrt((-2 * adjLogM) / yearsToExpiry) : 5.0;
   const lo = 0.02;
-  const hi = 5.0;
-  const flo = f(lo);
-  const fhi = f(hi);
-  if (flo * fhi > 0) {
-    // Digital price can peak non-monotonically when drift and log(S/K) share signs; scan grid first.
-    let bestSigma: number | null = null;
-    let bestAbs = 1;
-    for (let s = 0.04; s <= 5.0; s += 0.02) {
-      const val = Math.abs(f(s));
-      if (val < bestAbs) {
-        bestAbs = val;
-        bestSigma = s;
-      }
-    }
-    return bestAbs < 0.005 ? bestSigma : null;
-  }
+  const hi = adjLogM < 0 && sigmaPeak > lo ? Math.min(5.0, sigmaPeak) : 5.0;
   let a = lo;
   let b = hi;
-  let fa = flo;
+  let fa = f(a);
+  const fb = f(b);
+  if (fa * fb > 0) return null;
   for (let i = 0; i < 60; i++) {
     const m = 0.5 * (a + b);
     const fm = f(m);

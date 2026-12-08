@@ -60,6 +60,9 @@ async function discoverLiveMarkets(devConn, devClient) {
   const keyArr = Array.from(keys);
   const infos = await devConn.getMultipleAccountsInfo(keyArr.map((k) => new PublicKey(k)));
   const extraDevPdas = [
+    "5rLRmseuxS1Y8KcDBbJR77ogjJhLWin9C7i36xye2Giy",
+    "9TfqREiCKvsHtzSDsDrKQAk3Ls5ANiGSs3HBFRqMp1Yx",
+    "BeXu9LQMbwc7SrVfAJNZzdGsfRD3WeSzs6v4nVD5NhwE",
     "2VF49TKN1mcPp9DzXUN39pak5VHDfsf9Su7fPEG8dM4m",
     "99CtkFKEHw7M3ak7qxHmaTUqQH6qx5A93oiZKNypqhpp",
     "7ooumBiiRkG8A7yNmTp8khuT4Hndr5TBNXXMPAa8yN7y",
@@ -77,6 +80,7 @@ async function discoverLiveMarkets(devConn, devClient) {
   const nowSecs = Math.floor(Date.now() / 1000);
   devAccounts.forEach((acc, i) => {
     if (!acc || acc.resolved || acc.endTs.toNumber() <= nowSecs) return;
+    if (acc.lZero.isZero() || acc.reserveYes.isZero() || acc.reserveNo.isZero()) return;
     const name = decodeName(acc.name);
     if (!/\b(SOL|BTC|ETH)\b/i.test(name)) return;
     entries.push({ marketId: acc.marketId.toNumber(), pda: devPdas[i], name, cluster: "devnet", source: "onchain-devnet" });
@@ -90,7 +94,10 @@ async function discoverLiveMarkets(devConn, devClient) {
   );
   const mainAll = await mainClient.program.account.market.all([{ dataSize: 443 }]);
   const mainActive = mainAll
-    .filter((x) => !x.account.resolved && x.account.endTs.toNumber() > nowSecs)
+    .filter((x) => {
+      const a = x.account;
+      return !a.resolved && a.endTs.toNumber() > nowSecs && !a.lZero.isZero() && !a.reserveYes.isZero() && !a.reserveNo.isZero();
+    })
     .sort((a, b) => {
       const aCrypto = /\b(SOL|BTC|ETH)\b/i.test(decodeName(a.account.name)) ? 1 : 0;
       const bCrypto = /\b(SOL|BTC|ETH)\b/i.test(decodeName(b.account.name)) ? 1 : 0;

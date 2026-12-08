@@ -1,0 +1,32 @@
+# SolScope — Solana Perps x pm-AMM Fair-Value, Coherence & LVR Studio
+
+> Live App: https://pie527645-cloud.github.io/solscope-pm-amm/
+> Source Repo: https://github.com/pie527645-cloud/solscope-pm-amm
+> Program ID (Devnet & Mainnet): GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y
+
+## Core Differentiators
+1. Solana-Native Perpetuals Telemetry (Zero Geo-Blocks, Browser CORS 200 OK):
+   - Primary Perps & 720h OHLC Candles: Pacifica (`https://api.pacifica.fi/api/v1/info/prices`, `/kline?interval=1h`), converting 1-hour funding cleanly via `funding1h * 8` (8h equiv) and `funding1h * 8760 * 100` (APR).
+   - Phoenix Perps Cross-Venue Stats: `https://perp-api.phoenix.trade/v1/markets/stats/latest` (115 Mainnet markets, live SOL/BTC/ETH 24h volume & annualized funding).
+   - Pool Skew, Borrow Drag & 24h Volume: Jupiter Perps (`https://perps-api.jup.ag/v1/pool-info?mint=...`, `/market-stats?mint=...`).
+   - On-Chain Solana DEX Spot Liquidity: Jupiter Price v3 (`https://api.jup.ag/price/v3?ids=...`).
+2. Empirical M7 Binary Option Pricing & 4h Pin-Freeze Hedging (95,040-Eval OOS Backtest):
+   - Horizon-weighted 7d/30d Close + Garman-Klass OHLC volatility (`selectHorizonAnnualVol`) + closed-form unit-variance Student-t8 (`studentT8DigitalCall`, zero funding drift).
+   - Cuts Log Loss by -51.6 bps vs naive 7d Black-Scholes + drift (`+$785,477` H2H pm-AMM EV).
+   - Recommended Perp delta-hedge execution (`recommendPerpHedgeExecution`): 4h rebalance interval, `<= max(2h, 0.08*H)` pin-freeze, `5%` deadband, `4x` cap on `>24h` positions (-65% MaxDD).
+3. Bit-Exact Anchor I80F48 (2^48) & @pm-amm/sdk Parity:
+   - Dynamic time-decay reserve accrual (`L_eff(t) = L_0 * sqrt(T - t)`) re-accrued at swap click time to prevent `SlippageExceeded (6007)`.
+   - Exact `Math.floor(200 bps)` USDC-leg fee parity (`<= 2` micro-units vs Mainnet txs `5hZv4jga` & `4rNoChb1`).
+   - Full lifecycle execution on Devnet (`CU.HEAVY = 1,400,000` CU): all 6 swaps, deposit/withdraw LP (`LpPosition.shares` `I80F48` BN), `redeemPair`, `claimWinnings`, `createMarket`.
+4. Multi-Strike Coherence, Dutch-Book Optimizer & Uniform LVR Lab:
+   - `optimizeLadderDutchBook` & `optimizePartitionDutchBook` solve exact Gaussian convex multi-leg arbitrage bundles respecting the `1 + (N - 1) * 2%` overround threshold.
+   - Plots pm-AMM Uniform Daily LVR vs CPMM (`1 / (P(1-P))`) & LMSR (`1 / (P(1-P) H_2(P))`), plus empirical LP 2%-fee turnover breakeven (`2.77x` @ 7d, `6.21x` @ 72h, `17.9x` @ 24h) and a 7-scenario Perp-hedged LP stress backtester.
+
+## CLI Commands
+- `npm test` — 15 deterministic unit tests (`normalMath`, `I80F48`, `Student-t8`, `pmAmmEngine`, `coherenceOptimizer`, `JupiterPerps`, `LP breakeven`)
+- `npm run cli -- arb --asset SOL --strike 62 --hours 48 --amm-price 0.38 --liquidity 250`
+- `npm run cli -- onchain --cluster mainnet`
+- `npm run cli -- backtest --asset SOL --strike 62 --pool 1000 --hours 48 --elapsed 0.5`
+- `npm run cli -- coherence --prices 0.51,0.35,0.24`
+- `npm run cli -- lvr --pool 1000 --hours 48`
+- `npm run cli -- telemetry`
