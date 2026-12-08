@@ -1,0 +1,27 @@
+{
+  "name": "solscope-pm-amm",
+  "version": "1.0.0",
+  "description": "Solana Perps x pm-AMM Fair-Value Analytics, Arbitrage Optimizer, and One-Tap Devnet Execution Studio",
+  "type": "module",
+  "license": "MIT",
+  "private": false,
+  "scripts": {
+    "test": "node --experimental-strip-types tests/run_tests.ts",
+    "cli": "node --experimental-strip-types src/cli/solscope.ts",
+    "build:web": "node scripts/build_web.mjs",
+    "devnet:seed": "node scripts/seed_devnet.cjs"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "^1.0.1",
+    "@pm-amm/sdk": "^0.2.0",
+    "@solana/spl-token": "^0.4.14",
+    "@solana/web3.js": "^1.98.4",
+    "bs58": "^6.0.0",
+    "buffer": "^6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}

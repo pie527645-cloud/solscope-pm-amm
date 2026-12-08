@@ -1,0 +1,7 @@
+node_modules/
+.env
+.env.*
+*keypair*.json
+*wallet*.json
+devnet-secret*.json
+dist/tmp*

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SolScope — Solana Perps × pm-AMM Terminal</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="badge-live">SOLANA PERPS × pm-AMM</span>
+        <h1>SolScope Terminal</h1>
+        <span class="sub">Program <code>GV1FM…N16y</code> · Fair-Value Hedge &amp; Uniform LVR Studio</span>
+      </div>
+      <div class="wallet-bar">
+        <div class="cluster-switch" role="group" aria-label="Solana cluster">
+          <button id="btn-cluster-devnet" class="tab-btn active" type="button">Devnet (Live Trade)</button>
+          <button id="btn-cluster-mainnet" class="tab-btn" type="button">Mainnet (55+ Pools Read)</button>
+        </div>
+        <div id="wallet-status" class="wallet-pill">Initializing devnet burner…</div>
+        <button id="btn-faucet" class="action-btn secondary" type="button">+ Faucet 1,000 mUSDC</button>
+        <button id="btn-phantom" class="action-btn ghost" type="button">Connect Phantom</button>
+      </div>
+    </header>
+
+    <section id="perp-strip" class="perp-strip" aria-label="Live Perpetual Telemetry">
+      <div class="loading-card">Streaming live Perp telemetry (SOL, BTC, ETH)…</div>
+    </section>
+
+    <main class="workspace">
+      <section class="panel left-col">
+        <div class="panel-header">
+          <div>
+            <h2>Perp-Linked pm-AMM Markets &amp; Arb Matrix</h2>
+            <p class="muted">Compares accrued pm-AMM prices (<code>L_eff = L₀√(T−t)</code>) vs Black-Scholes Perp <code>Φ(d₂)</code></p>
+          </div>
+          <div class="inline-controls">
+            <input id="input-pda" type="text" placeholder="Paste market PDA…" />
+            <button id="btn-load-pda" class="action-btn secondary" type="button">Load PDA</button>
+            <button id="btn-refresh" class="action-btn ghost" type="button">Refresh</button>
+          </div>
+        </div>
+        <div id="market-table-wrap" class="table-wrap"></div>
+
+        <div class="subpanel">
+          <div class="panel-header">
+            <div>
+              <h3>Why Paradigm pm-AMM Beats CPMM &amp; LMSR (Uniform LVR Lab)</h3>
+              <p class="muted">Compare daily arbitrage bleed and pool value curves across outcomes &amp; expiry decay</p>
+            </div>
+            <div class="slider-row">
+              <label>Pool ($): <strong id="lbl-lvr-pool">1000</strong>
+                <input id="rng-lvr-pool" type="range" min="100" max="5000" step="100" value="1000" />
+              </label>
+              <label>Hours Left: <strong id="lbl-lvr-hours">48</strong>h
+                <input id="rng-lvr-hours" type="range" min="4" max="336" step="4" value="48" />
+              </label>
+            </div>
+          </div>
+          <div id="lvr-chart-wrap" class="chart-grid"></div>
+        </div>
+      </section>
+
+      <aside class="right-col">
+        <section class="panel" id="trade-panel">
+          <div class="panel-header">
+            <h2>Execution &amp; Hedge Ticket</h2>
+            <span id="ticket-badge" class="pill-tag">Select market</span>
+          </div>
+          <div id="ticket-body" class="ticket-body"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Launch Perp-Strike Market (Devnet)</h2>
+            <span class="pill-tag">Auto-priced by Φ(d₂)</span>
+          </div>
+          <form id="launch-form" class="launch-form">
+            <div class="grid-2">
+              <label>Asset
+                <select id="launch-asset">
+                  <option value="SOL">SOL-PERP</option>
+                  <option value="BTC">BTC-PERP</option>
+                  <option value="ETH">ETH-PERP</option>
+                </select>
+              </label>
+              <label>Direction
+                <select id="launch-comp">
+                  <option value="above">Above (&gt;)</option>
+                  <option value="below">Below (&lt;)</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid-3">
+              <label>Strike ($)
+                <input id="launch-strike" type="number" step="any" value="62" required />
+              </label>
+              <label>Horizon (hrs)
+                <input id="launch-hours" type="number" min="1" max="720" value="48" required />
+              </label>
+              <label>Liquidity (mUSDC)
+                <input id="launch-deposit" type="number" min="5" max="500" value="25" required />
+              </label>
+            </div>
+            <div id="launch-preview" class="preview-strip"></div>
+            <button id="btn-launch-market" class="action-btn primary full" type="submit">Create Live Devnet pm-AMM Market</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>On-Chain Transaction Log</h2>
+            <span class="pill-tag">Solscan Verified</span>
+          </div>
+          <div id="tx-log" class="tx-log"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+  <script type="module" src="./assets/app.js"></script>
+</body>
+</html>
